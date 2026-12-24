@@ -78,6 +78,9 @@ export function App() {
   const [maps, setMaps] = useState<MapItem[]>([]);
   const [configs, setConfigs] = useState<GameConfigItem[]>([]);
   const [matches, setMatches] = useState<MatchItem[]>([]);
+  const [serverPlayers, setServerPlayers] = useState<{ id: string; username: string }[]>([]);
+  const [assignmentMode, setAssignmentMode] = useState<'computer_assigned' | 'user_assigned'>('computer_assigned');
+  const [assignedHunterId, setAssignedHunterId] = useState<string>('');
   const [newTitle, setNewTitle] = useState('Sector Alpha Survival');
   const [selectedMapId, setSelectedMapId] = useState('');
   const [selectedConfigId, setSelectedConfigId] = useState('');
@@ -120,17 +123,20 @@ export function App() {
 
   async function loadDashboard() {
     try {
-      const [mRes, cRes, matchRes] = await Promise.all([
+      const [mRes, cRes, matchRes, pRes] = await Promise.all([
         apiFetch<{ maps: MapItem[] }>('/admin/maps'),
         apiFetch<{ configs: GameConfigItem[] }>('/admin/game-configs'),
-        apiFetch<{ matches: MatchItem[] }>('/matches')
+        apiFetch<{ matches: MatchItem[] }>('/matches'),
+        apiFetch<{ leaderboard: { id: string; username: string }[] }>('/matches/leaderboard')
       ]);
       setMaps(mRes.maps);
       setConfigs(cRes.configs);
       setMatches(matchRes.matches);
+      setServerPlayers(pRes.leaderboard);
       setApiStatus('online');
       if (mRes.maps.length > 0 && !selectedMapId) setSelectedMapId(mRes.maps[0].id);
       if (cRes.configs.length > 0 && !selectedConfigId) setSelectedConfigId(cRes.configs[0].id);
+      if (pRes.leaderboard.length > 0 && !assignedHunterId) setAssignedHunterId(pRes.leaderboard[0].id);
     } catch (err) {
       setApiStatus('degraded');
       setError(err instanceof Error ? err.message : 'Failed to sync with backend');
@@ -204,7 +210,13 @@ export function App() {
   async function handleStartMatch(matchId: string) {
     setError('');
     try {
-      await apiFetch(`/admin/matches/${matchId}/start`, { method: 'POST' });
+      await apiFetch(`/admin/matches/${matchId}/start`, {
+        method: 'POST',
+        body: JSON.stringify({
+          assignmentMode,
+          assignedHunterUserId: assignmentMode === 'user_assigned' ? assignedHunterId : undefined
+        })
+      });
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start match');
@@ -558,6 +570,23 @@ export function App() {
                     <option key={c.id} value={c.id}>{c.name} ({Math.round(c.match_duration_sec / 60)}m · {c.max_players}p)</option>
                   ))}
                 </select>
+                <label style={{ fontSize: 10, color: 'var(--text-muted)' }} className="mono">
+                  HUNTER ASSIGNMENT MODE
+                  <select value={assignmentMode} onChange={(e) => setAssignmentMode(e.target.value as 'computer_assigned' | 'user_assigned')} style={{ ...inputStyle, marginTop: 4 }}>
+                    <option value="computer_assigned">Computer-Assigned (Random)</option>
+                    <option value="user_assigned">User-Assigned (Pick Hunter)</option>
+                  </select>
+                </label>
+                {assignmentMode === 'user_assigned' && (
+                  <label style={{ fontSize: 10, color: 'var(--red)' }} className="mono">
+                    SELECT HUNTER FROM SERVER
+                    <select value={assignedHunterId} onChange={(e) => setAssignedHunterId(e.target.value)} style={{ ...inputStyle, marginTop: 4, borderColor: 'var(--red)' }}>
+                      {serverPlayers.map((p) => (
+                        <option key={p.id} value={p.id}>{p.username}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <button type="submit" className="ctos-btn" style={primaryBtn}>CREATE MATCH LOBBY</button>
               </form>
 

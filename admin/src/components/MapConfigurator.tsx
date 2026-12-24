@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api';
 
-export type RewardKind = 'health' | 'shield' | 'speed' | 'radar' | 'ghost';
+export type RewardKind = 'health' | 'shield' | 'speed' | 'radar' | 'ghost' | 'fake_pin';
 
 export interface RewardPin {
   lng: number;
@@ -51,7 +51,8 @@ const REWARD_META: Record<RewardKind, { label: string; color: string; symbol: st
   shield: { label: 'Shield', color: '#00E5FF', symbol: '🛡' },
   speed: { label: 'Speed', color: '#D5FF39', symbol: '⚡' },
   radar: { label: 'Radar', color: '#FFB020', symbol: '◎' },
-  ghost: { label: 'Ghost (5m Invisible)', color: '#C084FC', symbol: '👻' }
+  ghost: { label: 'Ghost (5m Invisible)', color: '#C084FC', symbol: '👻' },
+  fake_pin: { label: 'Fake Pin (30s Spoof)', color: '#F472B6', symbol: '⌖' }
 };
 
 const MAP_STYLES: Record<string, { label: string; style: maplibregl.StyleSpecification }> = {
@@ -555,6 +556,7 @@ export function MapConfigurator({ savedMaps = [], onMapSaved }: MapConfiguratorP
           <ToolBtn active={tool === 'speed'} title="Speed Boost" onClick={() => setTool('speed')} icon={<Zap size={15} color="#D5FF39" />} label="SPD" />
           <ToolBtn active={tool === 'radar'} title="Radar Ping" onClick={() => setTool('radar')} icon={<Radar size={15} color="#FFB020" />} label="RDR" />
           <ToolBtn active={tool === 'ghost'} title="Ghost (5m Invisible)" onClick={() => setTool('ghost')} icon={<Ghost size={15} color="#C084FC" />} label="GHOST" />
+          <ToolBtn active={tool === 'fake_pin'} title="Fake Pin (30s Decoy)" onClick={() => setTool('fake_pin')} icon={<MapPin size={15} color="#F472B6" />} label="FAKE" />
         </div>
 
         {/* Top-Center Map Style Switcher */}

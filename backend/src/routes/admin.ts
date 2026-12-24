@@ -130,7 +130,11 @@ adminRouter.post('/matches', async (req, res) => {
 
 adminRouter.post('/matches/:id/start', async (req, res) => {
   try {
-    const live = await matchEngine.startMatch(String(req.params.id));
+    const { assignmentMode, assignedHunterUserId } = req.body ?? {};
+    const live = await matchEngine.startMatch(String(req.params.id), {
+      assignmentMode: assignmentMode === 'user_assigned' ? 'user_assigned' : 'computer_assigned',
+      assignedHunterUserId: typeof assignedHunterUserId === 'string' ? assignedHunterUserId : undefined
+    });
     res.json({
       message: 'Match started',
       matchId: live.matchId,

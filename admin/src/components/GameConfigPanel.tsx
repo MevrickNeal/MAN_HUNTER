@@ -7,7 +7,8 @@ interface GameConfigPanelProps {
 }
 
 export function GameConfigPanel({ onConfigSaved }: GameConfigPanelProps) {
-  const [name, setName] = useState('Custom Tactical Rules');
+  const [name, setName] = useState('Standard Infection Mode');
+  const [assignmentMode, setAssignmentMode] = useState<'computer_assigned' | 'user_assigned'>('computer_assigned');
   const [maxPlayers, setMaxPlayers] = useState(10);
   const [matchDurationMin, setMatchDurationMin] = useState(40);
   const [survivorHp, setSurvivorHp] = useState(100);
@@ -16,7 +17,7 @@ export function GameConfigPanel({ onConfigSaved }: GameConfigPanelProps) {
   const [captureDurationSec, setCaptureDurationSec] = useState(3);
   const [abilitySlots, setAbilitySlots] = useState(2);
   const [abilityRespawnSec, setAbilityRespawnSec] = useState(120);
-  const [hunterLockMin, setHunterLockMin] = useState(5);
+  const [hunterLockMin, setHunterLockMin] = useState(2);
   const [hunterStartToleranceM, setHunterStartToleranceM] = useState(15);
   const [hunterLockDmgPerMin, setHunterLockDmgPerMin] = useState(10);
   const [hunterRadarSec, setHunterRadarSec] = useState(60);
@@ -81,11 +82,44 @@ export function GameConfigPanel({ onConfigSaved }: GameConfigPanelProps) {
     <form onSubmit={handleSave} style={{ background: '#0f1623', border: '1px solid #1e293b', padding: 20, borderRadius: 14, display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Sliders size={18} color="#ef4444" />
-          <h3 style={{ margin: 0, fontSize: 16 }}>Full Match Rules & Mechanics Configuration</h3>
+          <Sliders size={18} color="#D5FF39" />
+          <h3 style={{ margin: 0, fontSize: 16 }}>Game Mode Creator & Rules</h3>
         </div>
         <button type="submit" style={btnStyle}>
-          <Save size={15} /> Save Rules Preset
+          <Save size={15} /> Save Game Mode
+        </button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <button
+          type="button"
+          onClick={() => setAssignmentMode('computer_assigned')}
+          style={{
+            padding: '12px',
+            borderRadius: 8,
+            border: assignmentMode === 'computer_assigned' ? '1px solid #D5FF39' : '1px solid #334155',
+            background: assignmentMode === 'computer_assigned' ? 'rgba(213,255,57,0.12)' : '#0b1120',
+            color: assignmentMode === 'computer_assigned' ? '#D5FF39' : '#94a3b8',
+            fontWeight: 700,
+            cursor: 'pointer'
+          }}
+        >
+          COMPUTER-ASSIGNED HUNTER (Random on Ready)
+        </button>
+        <button
+          type="button"
+          onClick={() => setAssignmentMode('user_assigned')}
+          style={{
+            padding: '12px',
+            borderRadius: 8,
+            border: assignmentMode === 'user_assigned' ? '1px solid #FF334B' : '1px solid #334155',
+            background: assignmentMode === 'user_assigned' ? 'rgba(255,51,75,0.14)' : '#0b1120',
+            color: assignmentMode === 'user_assigned' ? '#FF334B' : '#94a3b8',
+            fontWeight: 700,
+            cursor: 'pointer'
+          }}
+        >
+          USER-ASSIGNED HUNTER (Admin Picks from Server)
         </button>
       </div>
 

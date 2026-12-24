@@ -4,7 +4,7 @@ import { Crosshair, History, Lock, LogOut, Mic, MicOff, Radio, Shield, Trophy, U
 import { apiFetch, getToken, setToken, uploadAvatar } from './api';
 import { startGpsWatch, stopGpsWatch } from './services/gps';
 import { joinVoiceChannel, leaveVoiceChannel, setMicMuted } from './services/voice';
-import { playSound, setSoundEnabled } from './services/sound';
+import { announceVoice, playSound, setSoundEnabled, setStaticLevel } from './services/sound';
 import { LiveMap, MapRewardItem, RadarBlip } from './components/LiveMap';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'https://backend-nine-kappa-20.vercel.app';
@@ -77,6 +77,18 @@ export function App() {
   const [items] = useState<MapRewardItem[]>([]);
   const [radarSurvivors, setRadarSurvivors] = useState<RadarBlip[]>([]);
   const [ghostUntil, setGhostUntil] = useState<number>(0);
+  const [fakePinUntil, setFakePinUntil] = useState<number>(0);
+  const [myRole, setMyRole] = useState<'hunter' | 'survivor' | null>(null);
+  const [myHp, setMyHp] = useState<number>(100);
+  const [myMaxHp, setMyMaxHp] = useState<number>(100);
+  const [isHunterLocked, setIsHunterLocked] = useState<boolean>(false);
+  const [hunterReveal, setHunterReveal] = useState<{ username: string; profileImageUrl?: string | null } | null>(null);
+  const [outOfZone, setOutOfZone] = useState<{ outsideSec: number; damaging: boolean } | null>(null);
+  const [isReady, setIsReady] = useState<boolean>(false);
+  const [consentAccepted, setConsentAccepted] = useState<boolean>(() => localStorage.getItem('mh_consent_v1') === '1');
+  const [consentGps, setConsentGps] = useState(false);
+  const [consentMic, setConsentMic] = useState(false);
+  const [consentSteps, setConsentSteps] = useState(false);
 
   const [alertMsg, setAlertMsg] = useState<string>('');
   const [tickData, setTickData] = useState<{ remainingSec: number; currentShrinkStage: number; players: any[] } | null>(null);
@@ -125,23 +137,79 @@ export function App() {
     const s = io(SOCKET_URL, { auth: { token }, transports: ['websocket', 'polling'] });
     s.on('match:started', (data) => {
       playSound('matchStart');
+      const role: 'hunter' | 'survivor' = data.hunter?.userId === user.id ? 'hunter' : 'survivor';
+      setMyRole(role);
+      setIsHunterLocked(true);
+      setHunterReveal({ username: data.hunter.username, profileImageUrl: data.hunter.profileImageUrl });
+      announceVoice(
+        role === 'hunter'
+          ? `You are the Hunter. Systems locked for two minutes.`
+          : `Match started. ${data.hunter.username} is the Hunter. You have two minutes to run.`
+      );
       setAlertMsg(`MATCH LIVE // HUNTER: ${data.hunter.username.toUpperCase()}`);
+      setTimeout(() => setHunterReveal(null), 6500);
+    });
+    s.on('match:hunter_released', () => {
+      playSound('zoneShrink');
+      setIsHunterLocked(false);
+      announceVoice('Warning. The Hunter has been released. Rewards are now active.');
+      setAlertMsg('HUNTER RELEASED // REWARDS NOW ACTIVE ON MAP');
+    });
+    s.on('match:time_milestone', (data: { remainingMin: number }) => {
+      announceVoice(`${data.remainingMin} minutes remaining.`);
+      setAlertMsg(`TIME CHECK // ${data.remainingMin} MINUTES REMAINING`);
+    });
+    s.on('player:infected', (data: { userId: string; username: string }) => {
+      playSound('proximity');
+      if (data.userId === user.id) {
+        setMyRole('hunter');
+        announceVoice('You have been eliminated. You are now a Hunter.');
+      } else {
+        announceVoice(`${data.username} has been eliminated and turned into a Hunter.`);
+      }
+      setAlertMsg(`INFECTED // ${data.username.toUpperCase()} IS NOW A HUNTER`);
+    });
+    s.on('alert:out_of_zone', (data: { outsideSec: number; damaging: boolean; hp: number; maxHp: number }) => {
+      setOutOfZone({ outsideSec: data.outsideSec, damaging: data.damaging });
+      setMyHp(data.hp);
+      setMyMaxHp(data.maxHp);
+      if (data.outsideSec === 1) {
+        announceVoice('Warning. You have left the playable zone. Return within one minute.');
+      }
     });
     s.on('zone:shrunk', (data) => {
       playSound('zoneShrink');
+      announceVoice(`Zone shrink stage ${data.stage} initiated.`);
       setAlertMsg(`ZONE SHRINK ${data.stage}/${data.totalStages} // MOVE INSIDE SAFE ZONE`);
     });
-    s.on('match:tick', (data) => setTickData(data));
-    s.on('alert:hunter_proximity', (data) => {
+    s.on('match:tick', (data) => {
+      setTickData(data);
+      setIsHunterLocked(!!data.isHunterLocked);
+      const me = (data.players ?? []).find((p: any) => p.userId === user.id);
+      if (me) {
+        setMyRole(me.role);
+        setMyHp(me.hp);
+        setMyMaxHp(me.maxHp);
+      }
+    });
+    s.on('alert:hunter_proximity', (data: { distanceM: number; staticIntensity?: number; radioIntercepted?: boolean }) => {
       playSound('proximity');
-      setAlertMsg(`PROXIMITY ALERT // HUNTER WITHIN ${data.distanceM}m`);
+      setStaticLevel(data.staticIntensity ?? Math.max(0, (100 - data.distanceM) / 90));
+      setAlertMsg(
+        data.radioIntercepted
+          ? `RADIO INTERCEPTED // HUNTER WITHIN ${data.distanceM}m!`
+          : `STATIC INTERFERENCE // HUNTER WITHIN ${data.distanceM}m`
+      );
     });
     s.on('alert:gps_lost', () => {
       playSound('gpsLost');
+      announceVoice('GPS signal lost. Reconnect immediately.');
       setAlertMsg('SIGNAL LOST // RESTORE GPS IMMEDIATELY');
     });
     s.on('match:ended', (data) => {
       playSound('matchEnd');
+      setStaticLevel(0);
+      announceVoice(`Game over. ${data.winnerTeam} team wins.`);
       setAlertMsg(`OP COMPLETE // WINNER: ${data.winnerTeam.toUpperCase()}`);
     });
     s.on('hunter:radar_ping', (data: { survivors: RadarBlip[] }) => {
@@ -150,7 +218,14 @@ export function App() {
     s.on('player:ghost_activated', (data: { ghostUntil: number }) => {
       setGhostUntil(data.ghostUntil);
       playSound('click');
+      announceVoice('Ghost cloak active. You are invisible to Hunter radar for five minutes.');
       setAlertMsg('👻 GHOST ACTIVE // INVISIBLE TO HUNTER RADAR FOR 5:00');
+    });
+    s.on('player:fake_pin_activated', (data: { fakePinUntil: number }) => {
+      setFakePinUntil(data.fakePinUntil);
+      playSound('click');
+      announceVoice('Fake pin deployed. Decoy active for thirty seconds.');
+      setAlertMsg('⌖ FAKE PIN ACTIVE // DECOY BROADCASTING FOR 30s');
     });
     socketRef.current = s;
 
@@ -318,8 +393,133 @@ export function App() {
     );
   }
 
+  // Privacy Policy & Device Access Consent Gate
+  if (!consentAccepted) {
+    const canContinue = consentGps && consentMic && consentSteps;
+    return (
+      <div className="ctos-scanlines" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 18 }}>
+        <div className="ctos-panel" style={{ width: '100%', maxWidth: 420, padding: 24, borderColor: 'rgba(0,229,255,0.4)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+            <Shield size={24} color="var(--lime)" />
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18, letterSpacing: 1.5 }}>PRIVACY & CONSENT</h2>
+              <div className="mono" style={{ fontSize: 9, color: 'var(--cyan)' }}>DEVICE ACCESS AUTHORIZATION</div>
+            </div>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            MAN HUNTER is a real-world outdoor GPS survival game. Before deploying, please review and consent to device data used during active matches:
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0', fontSize: 12 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="checkbox" checked={consentGps} onChange={(e) => setConsentGps(e.target.checked)} />
+              <span><strong>GPS Location:</strong> Live coordinates for arena boundaries, meeting point checks, and Hunter radar.</span>
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="checkbox" checked={consentMic} onChange={(e) => setConsentMic(e.target.checked)} />
+              <span><strong>Microphone Access:</strong> Team voice communication and 50m Hunter proximity radio.</span>
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+              <input type="checkbox" checked={consentSteps} onChange={(e) => setConsentSteps(e.target.checked)} />
+              <span><strong>Steps & Telemetry:</strong> Distance, step count, average speed, and operative titles stored in your profile.</span>
+            </label>
+          </div>
+          <button
+            disabled={!canContinue}
+            onClick={() => {
+              localStorage.setItem('mh_consent_v1', '1');
+              setConsentAccepted(true);
+              announceVoice('Consent accepted. Welcome to Man Hunter.');
+            }}
+            className="ctos-btn"
+            style={{ ...btnStyle, width: '100%', padding: 12, opacity: canContinue ? 1 : 0.45 }}
+          >
+            ACCEPT & ENTER TERMINAL
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const isHunterTheme = myRole === 'hunter';
+  const hpRedOpacity = Math.max(0, Math.min(0.65, (1 - myHp / Math.max(1, myMaxHp)) * 0.7));
+
   return (
-    <div className="ctos-scanlines" style={{ maxWidth: 480, margin: '0 auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 12, minHeight: '100vh' }}>
+    <div
+      className="ctos-scanlines"
+      style={{
+        maxWidth: 480,
+        margin: '0 auto',
+        padding: 14,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        minHeight: '100vh',
+        background: isHunterTheme ? 'radial-gradient(circle at top, #2a0309 0%, #090002 65%)' : undefined,
+        position: 'relative'
+      }}
+    >
+      {/* Progressive Red Vignette based on HP reduction */}
+      {hpRedOpacity > 0.05 && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 90,
+            boxShadow: `inset 0 0 120px rgba(255, 30, 60, ${hpRedOpacity})`
+          }}
+        />
+      )}
+
+      {/* Geometric Hunter Reveal Popup */}
+      {hunterReveal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(10,0,3,0.9)', zIndex: 200, display: 'grid', placeItems: 'center', padding: 20 }}>
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              padding: 28,
+              background: 'linear-gradient(145deg, #1f0308, #0b0103)',
+              border: '2px solid #FF1E3C',
+              clipPath: 'polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px)',
+              textAlign: 'center',
+              boxShadow: '0 0 40px rgba(255,30,60,0.45)'
+            }}
+          >
+            <div className="mono" style={{ fontSize: 11, color: '#FF1E3C', letterSpacing: 2 }}>
+              {isHunterTheme ? 'ULTRON PROTOCOL ENGAGED' : 'HUNTER IDENTIFIED'}
+            </div>
+            <h2 style={{ margin: '10px 0 6px', fontSize: 28, letterSpacing: 2, color: '#fff' }}>
+              {hunterReveal.username.toUpperCase()}
+            </h2>
+            <p className="mono" style={{ fontSize: 12, color: '#fca5a5' }}>
+              {isHunterTheme ? 'SCREEN LOCKED FOR 2:00 — TARGETS SCATTERING' : 'RUN FOR YOUR LIFE — 2:00 HEAD START'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Ultron Hunter Locked Overlay (First 2 Minutes) */}
+      {isHunterTheme && isHunterLocked && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(20,0,4,0.88)', zIndex: 150, display: 'grid', placeItems: 'center', padding: 20 }}>
+          <div style={{ border: '2px solid #FF1E3C', padding: 28, textAlign: 'center', background: '#0e0104', maxWidth: 340 }}>
+            <Lock size={34} color="#FF1E3C" />
+            <h2 style={{ color: '#FF1E3C', letterSpacing: 2, margin: '10px 0 6px' }}>HUNTER LOCKED</h2>
+            <div className="mono" style={{ fontSize: 12, color: '#fca5a5' }}>
+              HOLD POSITION AT MEETING POINT. RADAR & RELEASE UNLOCK AFTER 2:00.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Out-of-Bounds Warning Banner */}
+      {outOfZone && (
+        <div className="mono" style={{ background: 'rgba(255,30,60,0.28)', border: '1px solid #FF1E3C', padding: 10, fontSize: 12, fontWeight: 700, color: '#fff', textAlign: 'center' }}>
+          {outOfZone.damaging
+            ? `OUT OF BOUNDS — TAKING DAMAGE! HP: ${myHp}/${myMaxHp}`
+            : `WARNING: OUTSIDE ARENA (${outOfZone.outsideSec}s / 60s) — RETURN IMMEDIATELY`}
+        </div>
+      )}
       <header className="ctos-panel" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Shield size={18} color="var(--lime)" />
@@ -429,9 +629,33 @@ export function App() {
             meetingLat={activeMatch.meeting_point_lat}
             meetingLng={activeMatch.meeting_point_lng}
             radiusM={activeMatch.radius_m ?? null}
-            items={items}
-            radarSurvivors={radarSurvivors}
+            items={isHunterLocked ? [] : items}
+            radarSurvivors={isHunterTheme && !isHunterLocked ? radarSurvivors : []}
           />
+
+          {!tickData && (
+            <button
+              onClick={() => {
+                setIsReady(true);
+                announceVoice('Ready confirmed. Waiting for all operatives.');
+                playSound('click');
+              }}
+              className="ctos-btn"
+              style={{
+                ...btnStyle,
+                background: isReady ? 'var(--teal)' : 'var(--lime)',
+                color: '#070a0d'
+              }}
+            >
+              {isReady ? '✓ READY — STANDING BY' : 'PRESS READY AT MEETING POINT'}
+            </button>
+          )}
+
+          {fakePinUntil > Date.now() && (
+            <div className="mono" style={{ background: 'rgba(244,114,182,0.16)', border: '1px solid #F472B6', color: '#FBCFE8', padding: '8px 12px', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
+              ⌖ FAKE PIN ACTIVE — DECOY LOCATION BROADCASTING (30s)
+            </div>
+          )}
 
           {ghostUntil > Date.now() && (
             <div className="mono" style={{ background: 'rgba(192,132,252,0.16)', border: '1px solid #C084FC', color: '#E9D5FF', padding: '8px 12px', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>

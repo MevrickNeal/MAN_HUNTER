@@ -47,6 +47,10 @@ export interface LivePlayerState {
   shieldUntil: number;
   speedBoostUntil: number;
   ghostUntil: number;
+  fakePinUntil: number;
+  fakeLat: number | null;
+  fakeLng: number | null;
+  outOfZoneSince: number | null;
   captureProgress: Record<string, number>; // survivorId -> accumulated seconds
 }
 
@@ -60,6 +64,8 @@ export interface LiveMatchState {
   endsAt: number;
   currentShrinkStage: number;
   hunterUserId: string;
+  hunterReleasedAnnounced: boolean;
+  lastAnnouncedTenMinMark: number;
   lastRadarAt: number;
   players: Map<string, LivePlayerState>;
   timer?: NodeJS.Timeout;
@@ -77,7 +83,10 @@ class MatchEngine {
     return this.activeMatches.get(matchId);
   }
 
-  async startMatch(matchId: string): Promise<LiveMatchState> {
+  async startMatch(
+    matchId: string,
+    options?: { assignmentMode?: 'computer_assigned' | 'user_assigned'; assignedHunterUserId?: string }
+  ): Promise<LiveMatchState> {
     if (this.activeMatches.has(matchId)) {
       throw new Error('Match is already active');
     }
@@ -140,9 +149,15 @@ class MatchEngine {
         }
       }
 
-      // Randomly select exactly one Hunter
-      const hunterIdx = Math.floor(Math.random() * playersRes.rows.length);
-      const hunterRow = playersRes.rows[hunterIdx];
+      // Select Hunter: admin-assigned in user_assigned mode, otherwise random
+      let hunterRow = playersRes.rows[Math.floor(Math.random() * playersRes.rows.length)];
+      if (options?.assignmentMode === 'user_assigned' && options.assignedHunterUserId) {
+        const found = playersRes.rows.find((p) => p.user_id === options.assignedHunterUserId);
+        if (!found) {
+          throw new Error('Assigned Hunter is not in this match lobby');
+        }
+        hunterRow = found;
+      }
 
       const configSnapshot: GameConfigSnapshot = {
         max_players: row.max_players,
@@ -230,6 +245,10 @@ class MatchEngine {
           shieldUntil: 0,
           speedBoostUntil: 0,
           ghostUntil: 0,
+          fakePinUntil: 0,
+          fakeLat: null,
+          fakeLng: null,
+          outOfZoneSince: null,
           captureProgress: {}
         });
       }
@@ -252,6 +271,8 @@ class MatchEngine {
         endsAt,
         currentShrinkStage: 0,
         hunterUserId: hunterRow.user_id,
+        hunterReleasedAnnounced: false,
+        lastAnnouncedTenMinMark: -1,
         lastRadarAt: startedAt,
         players: livePlayers
       };
@@ -316,6 +337,25 @@ class MatchEngine {
     });
   }
 
+  /** Grants 30-second Fake Pin spoofed location on Hunter's radar */
+  activateFakePin(matchId: string, userId: string, fakeLat: number, fakeLng: number, durationSec = 30) {
+    const match = this.activeMatches.get(matchId);
+    if (!match) return;
+    const player = match.players.get(userId);
+    if (!player || player.status !== 'alive' || player.role !== 'survivor') return;
+
+    player.fakePinUntil = Date.now() + durationSec * 1000;
+    player.fakeLat = fakeLat;
+    player.fakeLng = fakeLng;
+    player.abilitiesUsed += 1;
+    this.io?.to(`user:${userId}`).emit('player:fake_pin_activated', {
+      fakePinUntil: player.fakePinUntil,
+      fakeLat,
+      fakeLng,
+      durationSec
+    });
+  }
+
   private async tickMatch(matchId: string) {
     const match = this.activeMatches.get(matchId);
     if (!match) return;
@@ -345,8 +385,25 @@ class MatchEngine {
       });
     }
 
-    // 3. Hunter radar pulse (excludes players with active 5-min Ghost reward)
-    if (now - match.lastRadarAt >= match.config.hunter_radar_interval_sec * 1000) {
+    // 2.5 Hunter release & 10-minute remaining announcements
+    const isHunterLocked = elapsedSec < match.config.hunter_starting_lock_sec;
+    if (!isHunterLocked && !match.hunterReleasedAnnounced) {
+      match.hunterReleasedAnnounced = true;
+      this.io?.to(`match:${matchId}`).emit('match:hunter_released', {
+        hunterUserId: match.hunterUserId,
+        rewardsVisible: true
+      });
+    }
+
+    const remainingSecTotal = Math.max(0, Math.floor((match.endsAt - now) / 1000));
+    const remainingMin = Math.floor(remainingSecTotal / 60);
+    if (remainingMin > 0 && remainingMin % 10 === 0 && remainingMin !== match.lastAnnouncedTenMinMark && elapsedSec > 30) {
+      match.lastAnnouncedTenMinMark = remainingMin;
+      this.io?.to(`match:${matchId}`).emit('match:time_milestone', { remainingMin });
+    }
+
+    // 3. Hunter radar pulse (excludes Ghosted players, uses Fake Pin coords if active)
+    if (!isHunterLocked && now - match.lastRadarAt >= match.config.hunter_radar_interval_sec * 1000) {
       match.lastRadarAt = now;
       const survivorPings = Array.from(match.players.values())
         .filter(
@@ -357,12 +414,23 @@ class MatchEngine {
             p.lng != null &&
             now >= p.ghostUntil
         )
-        .map((p) => ({ userId: p.userId, username: p.username, lat: p.lat, lng: p.lng }));
-      this.io?.to(`user:${match.hunterUserId}`).emit('hunter:radar_ping', { survivors: survivorPings });
+        .map((p) => {
+          const isSpoofed = now < p.fakePinUntil && p.fakeLat != null && p.fakeLng != null;
+          return {
+            userId: p.userId,
+            username: p.username,
+            lat: isSpoofed ? p.fakeLat : p.lat,
+            lng: isSpoofed ? p.fakeLng : p.lng
+          };
+        });
+      for (const hp of match.players.values()) {
+        if (hp.role === 'hunter') {
+          this.io?.to(`user:${hp.userId}`).emit('hunter:radar_ping', { survivors: survivorPings });
+        }
+      }
     }
 
     const hunter = match.players.get(match.hunterUserId);
-    const isHunterLocked = elapsedSec < match.config.hunter_starting_lock_sec;
 
     // 4. Per-player updates: GPS loss, Red Zone damage, Hunter lock damage, Proximity radio
     for (const player of match.players.values()) {
@@ -415,7 +483,7 @@ class MatchEngine {
         }
       }
 
-      // Red Zone / Final Zone damage
+      // Red Zone / Out-of-Bounds warning (60s grace before HP drain)
       const inside = isInsidePlayableZone(
         player.lat,
         player.lng,
@@ -424,29 +492,50 @@ class MatchEngine {
         match.config.zone_shrink_count
       );
       if (!inside) {
-        const dmgPerMin =
-          match.currentShrinkStage >= match.config.zone_shrink_count
-            ? match.config.final_zone_damage_per_min
-            : match.config.red_zone_damage_per_min;
-        player.hp = Math.max(0, player.hp - dmgPerMin / 60);
-        if (player.hp <= 0) {
-          player.status = 'eliminated';
-          this.io?.to(`match:${matchId}`).emit('player:eliminated', {
-            userId: player.userId,
-            username: player.username,
-            reason: 'red_zone'
-          });
-          continue;
+        if (player.outOfZoneSince === null) {
+          player.outOfZoneSince = now;
         }
+        const outsideSec = Math.floor((now - player.outOfZoneSince) / 1000);
+        this.io?.to(`user:${player.userId}`).emit('alert:out_of_zone', {
+          outsideSec,
+          damaging: outsideSec >= 60,
+          hp: Math.round(player.hp),
+          maxHp: player.maxHp
+        });
+        if (outsideSec >= 60) {
+          const dmgPerMin =
+            match.currentShrinkStage >= match.config.zone_shrink_count
+              ? match.config.final_zone_damage_per_min
+              : match.config.red_zone_damage_per_min;
+          player.hp = Math.max(0, player.hp - dmgPerMin / 60);
+          if (player.hp <= 0) {
+            player.role = 'hunter';
+            player.hp = match.config.hunter_hp;
+            player.maxHp = match.config.hunter_hp;
+            player.status = 'alive';
+            player.outOfZoneSince = null;
+            this.io?.to(`match:${matchId}`).emit('player:infected', {
+              userId: player.userId,
+              username: player.username,
+              reason: 'red_zone'
+            });
+            continue;
+          }
+        }
+      } else {
+        player.outOfZoneSince = null;
       }
 
-      // Hunter capture & proximity radio
+      // Hunter capture, 50m radio eavesdrop & 100m→10m static proximity alert
       if (player.role === 'survivor' && hunter && hunter.status === 'alive' && hunter.lat != null && hunter.lng != null) {
         const distToHunter = haversineDistanceMeters(player.lat, player.lng, hunter.lat, hunter.lng);
 
         if (distToHunter <= match.config.hunter_proximity_radio_m) {
+          const staticIntensity = Math.min(1, Math.max(0, (100 - distToHunter) / 90));
           this.io?.to(`user:${player.userId}`).emit('alert:hunter_proximity', {
-            distanceM: Math.round(distToHunter)
+            distanceM: Math.round(distToHunter),
+            staticIntensity: Number(staticIntensity.toFixed(2)),
+            radioIntercepted: distToHunter <= 50
           });
         }
 
@@ -456,15 +545,19 @@ class MatchEngine {
           hunter.captureProgress[player.userId] = next;
 
           if (next >= match.config.capture_duration_sec) {
-            player.hp = 0;
-            player.status = 'eliminated';
+            // Infection rule: eliminated Survivor becomes a Hunter
+            player.role = 'hunter';
+            player.hp = match.config.hunter_hp;
+            player.maxHp = match.config.hunter_hp;
+            player.status = 'alive';
             hunter.captures += 1;
             hunter.score += 250;
             delete hunter.captureProgress[player.userId];
-            this.io?.to(`match:${matchId}`).emit('player:captured', {
-              survivorId: player.userId,
-              survivorUsername: player.username,
-              hunterId: hunter.userId
+            this.io?.to(`match:${matchId}`).emit('player:infected', {
+              userId: player.userId,
+              username: player.username,
+              hunterId: hunter.userId,
+              reason: 'captured'
             });
           }
         } else {

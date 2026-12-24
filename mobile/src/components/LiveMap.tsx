@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 
 export interface MapRewardItem {
   id: string;
-  item_kind: 'health' | 'ability' | 'ghost';
+  item_kind: 'health' | 'ability' | 'ghost' | 'fake_pin';
   ability_type?: string | null;
   lat: number;
   lng: number;
@@ -159,6 +159,13 @@ export function LiveMap({
           el.style.boxShadow = '0 0 14px #C084FC';
           el.textContent = '👻';
           el.title = 'Ghost Reward (5m Invisible to Hunter Radar)';
+        } else if (it.item_kind === 'fake_pin' || it.ability_type === 'fake_pin') {
+          el.style.background = '#F472B6';
+          el.style.color = '#101619';
+          el.style.border = '2px solid #fff';
+          el.style.boxShadow = '0 0 14px #F472B6';
+          el.textContent = '⌖';
+          el.title = 'Fake Pin (30s Spoofed Radar Location)';
         } else {
           el.style.background = '#D5FF39';
           el.style.color = '#101619';
