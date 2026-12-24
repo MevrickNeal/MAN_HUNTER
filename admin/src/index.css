@@ -1,0 +1,52 @@
+:root {
+  --bg-base: #0b0f12;
+  --bg-panel: #11181d;
+  --bg-elevated: #172128;
+  --border-subtle: #26353f;
+  --lime: #D5FF39;
+  --red: #EF4444;
+  --teal: #36BFA1;
+  --text-main: #F1F5F9;
+  --text-muted: #7F94A3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-base);
+  background-image:
+    linear-gradient(rgba(54, 191, 161, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(54, 191, 161, 0.03) 1px, transparent 1px);
+  background-size: 32px 32px;
+  color: var(--text-main);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+button, input, select {
+  transition: all 0.15s ease;
+}
+
+button:hover {
+  filter: brightness(1.08);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-base);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}

@@ -6,7 +6,7 @@ dotenv.config();
 const envSchema = z.object({
   PORT: z.coerce.number().default(4000),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/man_hunter'),
+  DATABASE_URL: z.string().default(process.env.POSTGRES_URL || 'postgresql://postgres:postgres@localhost:5432/man_hunter'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   JWT_SECRET: z.string().min(8).default('dev-jwt-secret-change-in-production'),
   JWT_EXPIRES_IN: z.string().default('7d'),

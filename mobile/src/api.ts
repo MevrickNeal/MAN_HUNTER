@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://backend-nine-kappa-20.vercel.app/api';
 
 export function getToken(): string | null {
   return localStorage.getItem('mh_player_token');

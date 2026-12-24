@@ -11,12 +11,17 @@ import { requireAuth } from '../middleware/auth.js';
 
 export const authRouter = Router();
 
-if (!fs.existsSync(env.UPLOAD_DIR)) {
-  fs.mkdirSync(env.UPLOAD_DIR, { recursive: true });
+const uploadDir = process.env.VERCEL ? '/tmp/uploads' : env.UPLOAD_DIR;
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+} catch {
+  // Ignore read-only fs errors in serverless environments
 }
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, env.UPLOAD_DIR),
+  destination: (_req, _file, cb) => cb(null, uploadDir),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
     cb(null, `${req.user?.userId ?? 'anon'}-${Date.now()}${ext}`);

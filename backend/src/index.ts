@@ -17,7 +17,8 @@ const server = http.createServer(app);
 
 const allowedOrigins = env.CORS_ORIGINS.split(',').map((s) => s.trim());
 
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+const helmetMiddleware = ((helmet as unknown as { default?: unknown }).default ?? helmet) as (opts: Record<string, unknown>) => express.RequestHandler;
+app.use(helmetMiddleware({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({ origin: allowedOrigins, credentials: true }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/uploads', express.static(path.resolve(env.UPLOAD_DIR)));
