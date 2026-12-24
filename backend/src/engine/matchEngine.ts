@@ -130,6 +130,9 @@ class MatchEngine {
         if (gpsAgeSec > 30) {
           throw new Error(`Player ${p.username} GPS fix is stale (${Math.round(gpsAgeSec)}s old)`);
         }
+        if (typeof p.last_accuracy_m === 'number' && p.last_accuracy_m > 50) {
+          throw new Error(`Player ${p.username} GPS accuracy is too low (±${Math.round(p.last_accuracy_m)}m; max ±50m)`);
+        }
         const dist = haversineDistanceMeters(p.last_lat, p.last_lng, row.meeting_point_lat, row.meeting_point_lng);
         if (dist > row.meeting_tolerance_m) {
           throw new Error(`Player ${p.username} is ${Math.round(dist)}m from meeting point (max ${row.meeting_tolerance_m}m)`);

@@ -1,0 +1,95 @@
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap');
+
+:root {
+  --bg-base: #070a0d;
+  --bg-panel: #0c1216;
+  --bg-elevated: #121b21;
+  --border-subtle: #1f2f38;
+  --cyan: #00E5FF;
+  --lime: #D5FF39;
+  --red: #FF334B;
+  --teal: #36BFA1;
+  --amber: #FFB020;
+  --text-main: #F1F6F9;
+  --text-muted: #78909C;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(circle at 50% 0%, rgba(0, 229, 255, 0.08), transparent 45%),
+    linear-gradient(rgba(0, 229, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 229, 255, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+  color: var(--text-main);
+  font-family: 'Chakra Petch', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctos-scanlines::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.09) 0px,
+    rgba(0, 0, 0, 0.09) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.3;
+}
+
+.ctos-panel {
+  background: rgba(12, 18, 22, 0.92);
+  border: 1px solid var(--border-subtle);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+
+.ctos-btn {
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  transition: transform 0.12s ease, filter 0.15s ease;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  font-family: 'Chakra Petch', sans-serif;
+}
+
+.ctos-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+input:focus {
+  outline: none;
+  border-color: var(--cyan) !important;
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.18);
+}
+
+@keyframes ctos-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.25); }
+}
+
+.pulse-dot {
+  animation: ctos-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ctos-sweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.radar-sweep {
+  animation: ctos-sweep 5s linear infinite;
+}

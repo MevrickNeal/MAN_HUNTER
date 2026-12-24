@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { Crosshair, History, Lock, LogOut, Mic, MicOff, Radio, Shield, Trophy, Upload, Wifi } from 'lucide-react';
 import { apiFetch, getToken, setToken, uploadAvatar } from './api';
 import { startGpsWatch, stopGpsWatch } from './services/gps';
 import { joinVoiceChannel, leaveVoiceChannel } from './services/voice';
-import { LiveMap } from './components/LiveMap';
+import { LiveMap, MapRewardItem } from './components/LiveMap';
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'https://backend-nine-kappa-20.vercel.app';
 
 interface MatchSummary {
   id: string;
@@ -15,9 +16,19 @@ interface MatchSummary {
   map_name: string;
   center_lat: number;
   center_lng: number;
+  radius_m?: number | null;
   meeting_point_lat: number;
   meeting_point_lng: number;
   player_count: number;
+}
+
+interface SessionUser {
+  id: string;
+  username: string;
+  email: string;
+  total_matches: number;
+  total_wins: number;
+  total_score: number;
 }
 
 interface LeaderboardEntry {
@@ -30,16 +41,23 @@ interface LeaderboardEntry {
 
 export function App() {
   const [token, setAuthToken] = useState<string | null>(getToken());
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [verifying, setVerifying] = useState<boolean>(!!getToken());
+  const [bootStage, setBootStage] = useState<string[]>([]);
+  const [booting, setBooting] = useState(false);
+
   const [tab, setTab] = useState<'play' | 'leaderboard' | 'history'>('play');
   const [email, setEmail] = useState('alex@manhunter.local');
-  const [password, setPassword] = useState('player1234');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [avatarStatus, setAvatarStatus] = useState('');
 
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [activeMatch, setActiveMatch] = useState<MatchSummary | null>(null);
   const [gps, setGps] = useState<{ lat: number; lng: number; accuracyM: number } | null>(null);
   const [atMeeting, setAtMeeting] = useState<boolean | null>(null);
   const [distanceM, setDistanceM] = useState<number | null>(null);
+  const [items] = useState<MapRewardItem[]>([]);
 
   const [alertMsg, setAlertMsg] = useState<string>('');
   const [tickData, setTickData] = useState<{ remainingSec: number; currentShrinkStage: number; players: any[] } | null>(null);
@@ -51,6 +69,23 @@ export function App() {
   const socketRef = useRef<Socket | null>(null);
   const watchIdRef = useRef<string>('');
 
+  useEffect(() => {
+    if (!token) {
+      setVerifying(false);
+      return;
+    }
+    setVerifying(true);
+    apiFetch<{ user: SessionUser }>('/auth/me')
+      .then((res) => setUser(res.user))
+      .catch(() => {
+        setToken(null);
+        setAuthToken(null);
+        setUser(null);
+        setError('SESSION EXPIRED // Reconnect required.');
+      })
+      .finally(() => setVerifying(false));
+  }, [token]);
+
   async function loadMatches() {
     try {
       const res = await apiFetch<{ matches: MatchSummary[] }>('/matches');
@@ -61,37 +96,58 @@ export function App() {
   }
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !user) return;
     loadMatches();
-    const s = io(SOCKET_URL, { auth: { token } });
+    const s = io(SOCKET_URL, { auth: { token }, transports: ['websocket', 'polling'] });
     s.on('match:started', (data) => {
-      setAlertMsg(`MATCH STARTED! Hunter is ${data.hunter.username}`);
+      setAlertMsg(`MATCH LIVE // HUNTER: ${data.hunter.username.toUpperCase()}`);
     });
     s.on('match:tick', (data) => setTickData(data));
-    s.on('alert:hunter_proximity', (data) => setAlertMsg(`WARNING: Hunter within ${data.distanceM}m!`));
-    s.on('alert:gps_lost', () => setAlertMsg('GPS SIGNAL LOST! Reconnect immediately.'));
-    s.on('match:ended', (data) => setAlertMsg(`MATCH ENDED! Winner: ${data.winnerTeam.toUpperCase()}`));
+    s.on('alert:hunter_proximity', (data) => setAlertMsg(`PROXIMITY ALERT // HUNTER WITHIN ${data.distanceM}m`));
+    s.on('alert:gps_lost', () => setAlertMsg('SIGNAL LOST // RESTORE GPS IMMEDIATELY'));
+    s.on('match:ended', (data) => setAlertMsg(`OP COMPLETE // WINNER: ${data.winnerTeam.toUpperCase()}`));
     socketRef.current = s;
 
     return () => {
       s.disconnect();
       socketRef.current = null;
     };
-  }, [token]);
+  }, [token, user]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setBooting(true);
+    setBootStage(['[DEDSEC] Opening encrypted relay...']);
     try {
-      const res = await apiFetch<{ token: string }>('/auth/login', {
+      const res = await apiFetch<{ token: string; user: SessionUser }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password })
       });
+      setBootStage((s) => [...s, `[ID] Operative verified: ${res.user.username.toUpperCase()}`]);
+      await new Promise((r) => setTimeout(r, 300));
+      setBootStage((s) => [...s, '[GPS] Ready to lock physical coordinates.']);
+      await new Promise((r) => setTimeout(r, 250));
       setToken(res.token);
+      setUser(res.user);
       setAuthToken(res.token);
     } catch (err) {
+      setBootStage([]);
       setError(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setBooting(false);
     }
+  }
+
+  function handleLogout() {
+    stopGpsWatch(watchIdRef.current);
+    leaveVoiceChannel().catch(() => {});
+    setToken(null);
+    setAuthToken(null);
+    setUser(null);
+    setActiveMatch(null);
+    setBootStage([]);
+    setPassword('');
   }
 
   async function handleJoinMatch(m: MatchSummary) {
@@ -148,57 +204,126 @@ export function App() {
     setHistory(res.history);
   }
 
-  if (!token) {
+  if (verifying) {
     return (
-      <div style={{ maxWidth: 380, margin: '60px auto', padding: 20, background: '#111827', borderRadius: 12 }}>
-        <h2 style={{ marginTop: 0 }}>MAN HUNTER — Player</h2>
-        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" style={inputStyle} />
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" style={inputStyle} />
-          <button type="submit" style={btnStyle}>Sign In</button>
-          {error && <div style={{ color: '#fca5a5', fontSize: 13 }}>{error}</div>}
-        </form>
+      <div className="ctos-scanlines" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
+        <div className="ctos-panel" style={{ padding: 24, textAlign: 'center', width: 320 }}>
+          <Shield size={28} color="var(--cyan)" />
+          <div className="mono" style={{ fontSize: 12, color: 'var(--cyan)', marginTop: 10, letterSpacing: 1.5 }}>
+            SYNCING OPERATIVE LINK...
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!token || !user) {
+    return (
+      <div className="ctos-scanlines" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 18, position: 'relative', overflow: 'hidden' }}>
+        <div style={{ position: 'fixed', width: 420, height: 420, borderRadius: '50%', border: '1px solid rgba(0,229,255,0.1)', pointerEvents: 'none' }}>
+          <div className="radar-sweep" style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'conic-gradient(from 0deg, rgba(0,229,255,0.14), transparent 70deg)' }} />
+        </div>
+
+        <div className="ctos-panel" style={{ width: '100%', maxWidth: 390, padding: 28, zIndex: 2, borderColor: 'rgba(0,229,255,0.4)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Shield size={26} color="var(--lime)" />
+              <div>
+                <h2 style={{ margin: 0, fontSize: 21, letterSpacing: 2, lineHeight: 1 }}>MAN HUNTER</h2>
+                <div className="mono" style={{ fontSize: 9, color: 'var(--cyan)', marginTop: 3, letterSpacing: 1.2 }}>
+                  OPERATIVE FIELD TERMINAL
+                </div>
+              </div>
+            </div>
+            <Wifi size={16} color="var(--teal)" />
+          </div>
+
+          <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Operative Email" style={inputStyle} required />
+            <div style={{ position: 'relative' }}>
+              <Lock size={14} color="var(--cyan)" style={{ position: 'absolute', left: 11, top: 13 }} />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Access Passkey" style={{ ...inputStyle, width: '100%', paddingLeft: 34 }} required />
+            </div>
+            <button type="submit" disabled={booting} className="ctos-btn" style={{ ...btnStyle, padding: '12px' }}>
+              {booting ? 'CONNECTING...' : 'CONNECT TO GRID'}
+            </button>
+          </form>
+
+          {bootStage.length > 0 && (
+            <div className="mono" style={{ marginTop: 12, padding: 10, background: 'rgba(0,0,0,0.45)', border: '1px solid var(--border-subtle)', fontSize: 10, color: 'var(--teal)', lineHeight: 1.6 }}>
+              {bootStage.map((b, i) => <div key={i}>{b}</div>)}
+            </div>
+          )}
+
+          {error && <div className="mono" style={{ marginTop: 12, color: 'var(--red)', fontSize: 12 }}>{error}</div>}
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ maxWidth: 480, margin: '0 auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong style={{ fontSize: 18 }}>MAN HUNTER</strong>
-        <div style={{ display: 'flex', gap: 6 }}>
-          <button onClick={() => setTab('play')} style={tabBtn(tab === 'play')}>Play</button>
-          <button onClick={() => { setTab('leaderboard'); loadLeaderboard(); }} style={tabBtn(tab === 'leaderboard')}>Ranks</button>
-          <button onClick={() => { setTab('history'); loadHistory(); }} style={tabBtn(tab === 'history')}>History</button>
-          <button onClick={() => { stopGpsWatch(watchIdRef.current); setToken(null); setAuthToken(null); }} style={tabBtn(false)}>Exit</button>
+    <div className="ctos-scanlines" style={{ maxWidth: 480, margin: '0 auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 12, minHeight: '100vh' }}>
+      <header className="ctos-panel" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Shield size={18} color="var(--lime)" />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: 1.2, lineHeight: 1 }}>MAN HUNTER</div>
+            <div className="mono" style={{ fontSize: 9, color: 'var(--cyan)', marginTop: 2 }}>{user.username.toUpperCase()}</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 5 }}>
+          <button onClick={() => setTab('play')} style={tabBtn(tab === 'play')}><Crosshair size={12} /> OPS</button>
+          <button onClick={() => { setTab('leaderboard'); loadLeaderboard(); }} style={tabBtn(tab === 'leaderboard')}><Trophy size={12} /> RANKS</button>
+          <button onClick={() => { setTab('history'); loadHistory(); }} style={tabBtn(tab === 'history')}><History size={12} /> LOGS</button>
+          <button onClick={handleLogout} style={tabBtn(false)}><LogOut size={12} /></button>
         </div>
       </header>
 
-      {error && <div style={{ background: '#7f1d1d', padding: 10, borderRadius: 8, fontSize: 13 }}>{error}</div>}
-      {alertMsg && <div style={{ background: '#991b1b', padding: 10, borderRadius: 8, fontWeight: 700 }}>{alertMsg}</div>}
+      {error && <div className="mono" style={{ background: 'rgba(255,51,75,0.14)', borderLeft: '3px solid var(--red)', padding: 10, fontSize: 12, color: '#ff9aa6' }}>{error}</div>}
+      {alertMsg && <div className="mono" style={{ background: 'rgba(255,51,75,0.2)', border: '1px solid var(--red)', padding: 10, fontWeight: 700, fontSize: 12 }}>{alertMsg}</div>}
 
       {tab === 'play' && !activeMatch && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <label style={{ fontSize: 13, color: '#9ca3af' }}>
-            Upload Profile Photo:
-            <input
-              type="file"
-              accept="image/*"
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (file) await uploadAvatar(file);
-              }}
-              style={{ display: 'block', marginTop: 4 }}
-            />
-          </label>
-          <h3 style={{ margin: '6px 0' }}>Available Matches</h3>
+          <div className="ctos-panel" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>OPERATIVE AVATAR</div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{avatarStatus || 'Upload field photo'}</div>
+            </div>
+            <label className="ctos-btn" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 11px', background: 'var(--bg-elevated)', border: '1px solid var(--cyan)', color: 'var(--cyan)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>
+              <Upload size={13} /> UPLOAD
+              <input
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    await uploadAvatar(file);
+                    setAvatarStatus('Photo synced!');
+                  } catch {
+                    setAvatarStatus('Upload failed');
+                  }
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, marginTop: 4 }}>
+            AVAILABLE OPERATIONS ({matches.length})
+          </div>
+
           {matches.map((m) => (
-            <div key={m.id} style={{ background: '#111827', padding: 12, borderRadius: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div key={m.id} className="ctos-panel" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <div style={{ fontWeight: 600 }}>{m.title} ({m.code})</div>
-                <div style={{ fontSize: 12, color: '#9ca3af' }}>{m.map_name} · {m.player_count} players · {m.status}</div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{m.title}</div>
+                <div className="mono" style={{ fontSize: 11, color: 'var(--cyan)', marginTop: 2 }}>
+                  {m.code} · {m.map_name} · {m.player_count}P
+                </div>
               </div>
-              <button onClick={() => handleJoinMatch(m)} style={btnStyle}>Join</button>
+              <button onClick={() => handleJoinMatch(m)} className="ctos-btn" style={{ ...btnStyle, padding: '8px 14px', fontSize: 12 }}>
+                DEPLOY
+              </button>
             </div>
           ))}
         </div>
@@ -206,19 +331,24 @@ export function App() {
 
       {tab === 'play' && activeMatch && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ background: '#111827', padding: 12, borderRadius: 10, display: 'flex', justifyContent: 'space-between' }}>
+          <div className="ctos-panel" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
-              <div style={{ fontWeight: 700 }}>{activeMatch.title}</div>
-              <div style={{ fontSize: 12, color: '#9ca3af' }}>
-                {distanceM != null ? `${distanceM}m from meeting point` : 'Acquiring GPS...'}
-                {atMeeting ? ' (READY)' : ''}
+              <div style={{ fontWeight: 700, fontSize: 15 }}>{activeMatch.title}</div>
+              <div className="mono" style={{ fontSize: 11, color: atMeeting ? 'var(--lime)' : 'var(--text-muted)' }}>
+                {distanceM != null ? `${distanceM}m TO PIN` : 'ACQUIRING GPS...'}
+                {gps ? ` · ±${Math.round(gps.accuracyM)}m` : ''}
+                {atMeeting ? ' · READY' : ''}
               </div>
             </div>
-            {tickData && (
+            {tickData ? (
               <div style={{ textAlign: 'right' }}>
-                <div style={{ fontWeight: 700 }}>{Math.floor(tickData.remainingSec / 60)}m {tickData.remainingSec % 60}s</div>
-                <div style={{ fontSize: 12, color: '#fca5a5' }}>Shrink {tickData.currentShrinkStage}/4</div>
+                <div className="mono" style={{ fontWeight: 700, color: 'var(--lime)', fontSize: 15 }}>
+                  {Math.floor(tickData.remainingSec / 60)}:{String(tickData.remainingSec % 60).padStart(2, '0')}
+                </div>
+                <div className="mono" style={{ fontSize: 10, color: 'var(--red)' }}>SHRINK {tickData.currentShrinkStage}/4</div>
               </div>
+            ) : (
+              <span className="mono" style={{ fontSize: 10, color: 'var(--teal)' }}>STANDBY</span>
             )}
           </div>
 
@@ -229,40 +359,54 @@ export function App() {
             playerLng={gps?.lng ?? null}
             meetingLat={activeMatch.meeting_point_lat}
             meetingLng={activeMatch.meeting_point_lng}
+            radiusM={activeMatch.radius_m ?? null}
+            items={items}
           />
 
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)', padding: '0 4px' }} className="mono">
+            <span><strong style={{ color: '#36BFA1' }}>+</strong> HEALTH PICKUP</span>
+            <span><strong style={{ color: '#D5FF39' }}>★</strong> REWARD DROP</span>
+            <span><strong style={{ color: '#f59e0b' }}>●</strong> MEETING PIN</span>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <button onClick={() => toggleVoice('team')} style={{ ...btnStyle, background: voiceActive === 'team' ? '#16a34a' : '#1f2937' }}>
-              {voiceActive === 'team' ? 'Leave Team Voice' : 'Team Voice'}
+            <button onClick={() => toggleVoice('team')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'team' ? 'var(--teal)' : 'var(--bg-elevated)', color: voiceActive === 'team' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              {voiceActive === 'team' ? <Mic size={14} /> : <MicOff size={14} />}
+              {voiceActive === 'team' ? 'TEAM LIVE' : 'TEAM VOICE'}
             </button>
-            <button onClick={() => toggleVoice('proximity')} style={{ ...btnStyle, background: voiceActive === 'proximity' ? '#d97706' : '#1f2937' }}>
-              {voiceActive === 'proximity' ? 'Leave Radio' : 'Hunter Radio'}
+            <button onClick={() => toggleVoice('proximity')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'proximity' ? 'var(--amber)' : 'var(--bg-elevated)', color: voiceActive === 'proximity' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <Radio size={14} />
+              {voiceActive === 'proximity' ? 'RADIO LIVE' : 'HUNTER RADIO'}
             </button>
           </div>
         </div>
       )}
 
       {tab === 'leaderboard' && (
-        <div style={{ background: '#111827', padding: 12, borderRadius: 10 }}>
-          <h3 style={{ marginTop: 0 }}>Global Leaderboard</h3>
+        <div className="ctos-panel" style={{ padding: 14 }}>
+          <h3 style={{ marginTop: 0, fontSize: 14, letterSpacing: 1 }}>GLOBAL LEADERBOARD</h3>
           {leaderboard.map((u, idx) => (
-            <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #1f2937' }}>
-              <span>#{idx + 1} {u.username}</span>
-              <span>{u.total_score} pts ({u.total_wins}W)</span>
+            <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)', fontSize: 13 }}>
+              <span><span className="mono" style={{ color: idx === 0 ? 'var(--lime)' : 'var(--text-muted)', marginRight: 6 }}>#{idx + 1}</span>{u.username}</span>
+              <span className="mono" style={{ color: 'var(--teal)' }}>{u.total_score} PTS ({u.total_wins}W)</span>
             </div>
           ))}
         </div>
       )}
 
       {tab === 'history' && (
-        <div style={{ background: '#111827', padding: 12, borderRadius: 10 }}>
-          <h3 style={{ marginTop: 0 }}>Match History</h3>
-          {history.map((h) => (
-            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #1f2937', fontSize: 13 }}>
-              <span>{h.title} ({h.role ?? 'player'})</span>
-              <span>{h.score} pts {h.is_mvp ? '★ MVP' : ''}</span>
-            </div>
-          ))}
+        <div className="ctos-panel" style={{ padding: 14 }}>
+          <h3 style={{ marginTop: 0, fontSize: 14, letterSpacing: 1 }}>MATCH LOGS</h3>
+          {history.length === 0 ? (
+            <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>No completed operations recorded yet.</div>
+          ) : (
+            history.map((h) => (
+              <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)', fontSize: 13 }}>
+                <span>{h.title} ({h.role ?? 'player'})</span>
+                <span className="mono" style={{ color: 'var(--lime)' }}>{h.score} PTS {h.is_mvp ? '★ MVP' : ''}</span>
+              </div>
+            ))
+          )}
         </div>
       )}
     </div>
@@ -270,29 +414,33 @@ export function App() {
 }
 
 const inputStyle: React.CSSProperties = {
-  padding: '10px',
-  borderRadius: 8,
-  border: '1px solid #374151',
-  background: '#1f2937',
-  color: '#fff'
+  padding: '11px 12px',
+  border: '1px solid var(--border-subtle)',
+  background: 'rgba(7, 10, 13, 0.9)',
+  color: 'var(--text-main)',
+  fontFamily: 'JetBrains Mono, monospace',
+  fontSize: 13
 };
 
 const btnStyle: React.CSSProperties = {
   padding: '10px 14px',
-  borderRadius: 8,
   border: 'none',
-  background: '#dc2626',
-  color: '#fff',
-  fontWeight: 600,
+  background: 'var(--lime)',
+  color: '#070a0d',
+  fontWeight: 700,
   cursor: 'pointer'
 };
 
 const tabBtn = (active: boolean): React.CSSProperties => ({
-  padding: '6px 10px',
-  borderRadius: 6,
-  border: 'none',
-  background: active ? '#dc2626' : '#1f2937',
-  color: '#fff',
-  fontSize: 12,
-  cursor: 'pointer'
+  display: 'flex',
+  alignItems: 'center',
+  gap: 4,
+  padding: '6px 9px',
+  border: active ? '1px solid var(--lime)' : '1px solid var(--border-subtle)',
+  background: active ? 'rgba(213, 255, 57, 0.14)' : 'var(--bg-elevated)',
+  color: active ? 'var(--lime)' : 'var(--text-muted)',
+  fontSize: 11,
+  fontWeight: 700,
+  cursor: 'pointer',
+  fontFamily: 'Chakra Petch, sans-serif'
 });

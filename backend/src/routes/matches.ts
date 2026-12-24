@@ -144,7 +144,23 @@ matchesRouter.post('/:id/gps', requireAuth, async (req, res) => {
 
 matchesRouter.post('/:id/voice-token', requireAuth, async (req, res) => {
   const matchId = String(req.params.id);
-  const channel = req.body?.channel === 'proximity' ? 'proximity' : 'team';
+  const memberRes = await pool.query(
+    `SELECT role, status FROM match_players WHERE match_id = $1 AND user_id = $2`,
+    [matchId, req.user!.userId]
+  );
+  if (memberRes.rowCount === 0) {
+    res.status(403).json({ error: 'You are not a participant in this match' });
+    return;
+  }
+  const member = memberRes.rows[0];
+  if (member.status === 'eliminated') {
+    res.status(403).json({ error: 'Eliminated players cannot join active voice channels' });
+    return;
+  }
+
+  const requestedChannel = req.body?.channel === 'proximity' ? 'proximity' : 'team';
+  const channel =
+    requestedChannel === 'team' && member.role === 'hunter' ? 'hunter' : requestedChannel;
   const roomName = `manhunter-${matchId}-${channel}`;
 
   const at = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {

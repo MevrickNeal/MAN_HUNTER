@@ -1,13 +1,18 @@
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap');
+
 :root {
-  --bg-base: #0b0f12;
-  --bg-panel: #11181d;
-  --bg-elevated: #172128;
-  --border-subtle: #26353f;
+  --bg-base: #070a0d;
+  --bg-panel: #0c1216;
+  --bg-elevated: #121b21;
+  --border-subtle: #1f2f38;
+  --border-glow: rgba(0, 229, 255, 0.35);
+  --cyan: #00E5FF;
   --lime: #D5FF39;
-  --red: #EF4444;
+  --red: #FF334B;
   --teal: #36BFA1;
-  --text-main: #F1F5F9;
-  --text-muted: #7F94A3;
+  --amber: #FFB020;
+  --text-main: #F1F6F9;
+  --text-muted: #78909C;
 }
 
 * {
@@ -18,12 +23,15 @@ body {
   margin: 0;
   background-color: var(--bg-base);
   background-image:
-    linear-gradient(rgba(54, 191, 161, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(54, 191, 161, 0.03) 1px, transparent 1px);
-  background-size: 32px 32px;
+    radial-gradient(circle at 80% 0%, rgba(0, 229, 255, 0.06), transparent 40%),
+    radial-gradient(circle at 10% 100%, rgba(213, 255, 57, 0.04), transparent 35%),
+    linear-gradient(rgba(0, 229, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 229, 255, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
   color: var(--text-main);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: 'Chakra Petch', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 .mono {
@@ -31,12 +39,112 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-button, input, select {
-  transition: all 0.15s ease;
+/* Subtle ctOS scanline overlay */
+.ctos-scanlines::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.09) 0px,
+    rgba(0, 0, 0, 0.09) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.35;
 }
 
-button:hover {
-  filter: brightness(1.08);
+/* Watch Dogs chamfered tactical panels */
+.ctos-panel {
+  background: rgba(12, 18, 22, 0.92);
+  border: 1px solid var(--border-subtle);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  position: relative;
+}
+
+.ctos-panel-active {
+  border-color: rgba(0, 229, 255, 0.45);
+  box-shadow: 0 0 28px rgba(0, 229, 255, 0.08), inset 0 0 18px rgba(0, 229, 255, 0.03);
+}
+
+.ctos-btn {
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-family: 'Chakra Petch', sans-serif;
+}
+
+.ctos-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 0 18px rgba(213, 255, 57, 0.3);
+}
+
+.ctos-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+button, input, select {
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:focus, select:focus {
+  outline: none;
+  border-color: var(--cyan) !important;
+  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.16);
+}
+
+/* Pulsing status dot */
+@keyframes ctos-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.25); }
+}
+
+.pulse-dot {
+  animation: ctos-pulse 1.8s ease-in-out infinite;
+}
+
+/* Radar sweep for login screen */
+@keyframes ctos-sweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.radar-sweep {
+  animation: ctos-sweep 5s linear infinite;
+}
+
+@keyframes ctos-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.fade-up {
+  animation: ctos-fade-up 0.35s ease-out forwards;
+}
+
+/* Progress bar animation */
+@keyframes ctos-scanbar {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+
+.scanbar-fill {
+  animation: ctos-scanbar 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle glitch hover for ctOS logo */
+@keyframes ctos-flicker {
+  0%, 92%, 100% { opacity: 1; }
+  94% { opacity: 0.65; }
+  96% { opacity: 0.95; }
+  98% { opacity: 0.7; }
+}
+
+.ctos-flicker {
+  animation: ctos-flicker 4.5s infinite;
 }
 
 ::-webkit-scrollbar {
@@ -49,4 +157,7 @@ button:hover {
 ::-webkit-scrollbar-thumb {
   background: var(--border-subtle);
   border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cyan);
 }

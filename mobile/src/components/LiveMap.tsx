@@ -18,21 +18,37 @@ interface LiveMapProps {
   playerLng: number | null;
   meetingLat: number;
   meetingLng: number;
+  radiusM?: number | null;
   tileStyle?: string | null;
   items?: MapRewardItem[];
+}
+
+function createCircleGeoJSON(lat: number, lng: number, radiusM: number, points = 64): GeoJSON.FeatureCollection {
+  const coords: [number, number][] = [];
+  const km = radiusM / 1000;
+  const dx = km / (111.32 * Math.cos((lat * Math.PI) / 180));
+  const dy = km / 110.574;
+  for (let i = 0; i <= points; i++) {
+    const theta = (i / points) * Math.PI * 2;
+    coords.push([lng + dx * Math.cos(theta), lat + dy * Math.sin(theta)]);
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [coords] } }]
+  };
 }
 
 const DEFAULT_TACTICAL_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    carto: {
+    osm: {
       type: 'raster',
-      tiles: ['https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '© OpenStreetMap © CARTO'
+      attribution: '© OpenStreetMap contributors'
     }
   },
-  layers: [{ id: 'carto-dark', type: 'raster', source: 'carto' }]
+  layers: [{ id: 'osm-tactical', type: 'raster', source: 'osm' }]
 };
 
 export function LiveMap({
@@ -42,6 +58,7 @@ export function LiveMap({
   playerLng,
   meetingLat,
   meetingLng,
+  radiusM,
   tileStyle,
   items = []
 }: LiveMapProps) {
@@ -64,6 +81,27 @@ export function LiveMap({
     meetingMarkerRef.current = new maplibregl.Marker({ color: '#f59e0b' })
       .setLngLat([meetingLng, meetingLat])
       .addTo(map);
+
+    map.on('load', () => {
+      if (radiusM && radiusM > 0) {
+        map.addSource('playable-zone', {
+          type: 'geojson',
+          data: createCircleGeoJSON(centerLat, centerLng, radiusM)
+        });
+        map.addLayer({
+          id: 'playable-zone-fill',
+          type: 'fill',
+          source: 'playable-zone',
+          paint: { 'fill-color': '#D5FF39', 'fill-opacity': 0.1 }
+        });
+        map.addLayer({
+          id: 'playable-zone-line',
+          type: 'line',
+          source: 'playable-zone',
+          paint: { 'line-color': '#D5FF39', 'line-width': 2 }
+        });
+      }
+    });
 
     mapRef.current = map;
     return () => {
@@ -116,5 +154,5 @@ export function LiveMap({
       });
   }, [items]);
 
-  return <div ref={containerRef} style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden', border: '1px solid #1e293b' }} />;
+  return <div ref={containerRef} style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden', border: '1px solid #1f2f38', filter: 'invert(92%) hue-rotate(180deg) contrast(1.12) saturate(0.8)' }} />;
 }
