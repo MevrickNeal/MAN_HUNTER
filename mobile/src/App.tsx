@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { Crosshair, History, Lock, LogOut, Mic, MicOff, Radio, Shield, Trophy, Upload, Wifi } from 'lucide-react';
+import { Crosshair, History, Lock, LogOut, Mic, MicOff, Radio, Shield, Trophy, Upload, Volume2, VolumeX, Wifi } from 'lucide-react';
 import { apiFetch, getToken, setToken, uploadAvatar } from './api';
 import { startGpsWatch, stopGpsWatch } from './services/gps';
-import { joinVoiceChannel, leaveVoiceChannel } from './services/voice';
+import { joinVoiceChannel, leaveVoiceChannel, setMicMuted } from './services/voice';
+import { playSound, setSoundEnabled } from './services/sound';
 import { LiveMap, MapRewardItem } from './components/LiveMap';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'https://backend-nine-kappa-20.vercel.app';
@@ -78,6 +79,8 @@ export function App() {
   const [alertMsg, setAlertMsg] = useState<string>('');
   const [tickData, setTickData] = useState<{ remainingSec: number; currentShrinkStage: number; players: any[] } | null>(null);
   const [voiceActive, setVoiceActive] = useState<string | null>(null);
+  const [micMuted, setMicMutedState] = useState<boolean>(false);
+  const [sfxOn, setSfxOn] = useState<boolean>(true);
 
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [history, setHistory] = useState<any[]>([]);
@@ -119,12 +122,26 @@ export function App() {
     loadMatches();
     const s = io(SOCKET_URL, { auth: { token }, transports: ['websocket', 'polling'] });
     s.on('match:started', (data) => {
+      playSound('matchStart');
       setAlertMsg(`MATCH LIVE // HUNTER: ${data.hunter.username.toUpperCase()}`);
     });
+    s.on('zone:shrunk', (data) => {
+      playSound('zoneShrink');
+      setAlertMsg(`ZONE SHRINK ${data.stage}/${data.totalStages} // MOVE INSIDE SAFE ZONE`);
+    });
     s.on('match:tick', (data) => setTickData(data));
-    s.on('alert:hunter_proximity', (data) => setAlertMsg(`PROXIMITY ALERT // HUNTER WITHIN ${data.distanceM}m`));
-    s.on('alert:gps_lost', () => setAlertMsg('SIGNAL LOST // RESTORE GPS IMMEDIATELY'));
-    s.on('match:ended', (data) => setAlertMsg(`OP COMPLETE // WINNER: ${data.winnerTeam.toUpperCase()}`));
+    s.on('alert:hunter_proximity', (data) => {
+      playSound('proximity');
+      setAlertMsg(`PROXIMITY ALERT // HUNTER WITHIN ${data.distanceM}m`);
+    });
+    s.on('alert:gps_lost', () => {
+      playSound('gpsLost');
+      setAlertMsg('SIGNAL LOST // RESTORE GPS IMMEDIATELY');
+    });
+    s.on('match:ended', (data) => {
+      playSound('matchEnd');
+      setAlertMsg(`OP COMPLETE // WINNER: ${data.winnerTeam.toUpperCase()}`);
+    });
     socketRef.current = s;
 
     return () => {
@@ -302,6 +319,18 @@ export function App() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 5 }}>
+          <button
+            title={sfxOn ? 'Mute Alerts' : 'Enable Alerts'}
+            onClick={() => {
+              const next = !sfxOn;
+              setSfxOn(next);
+              setSoundEnabled(next);
+              if (next) playSound('proximity');
+            }}
+            style={tabBtn(sfxOn)}
+          >
+            {sfxOn ? <Volume2 size={12} /> : <VolumeX size={12} />}
+          </button>
           <button onClick={() => setTab('play')} style={tabBtn(tab === 'play')}><Crosshair size={12} /> OPS</button>
           <button onClick={() => { setTab('leaderboard'); loadLeaderboard(); }} style={tabBtn(tab === 'leaderboard')}><Trophy size={12} /> RANKS</button>
           <button onClick={() => { setTab('history'); loadHistory(); }} style={tabBtn(tab === 'history')}><History size={12} /> LOGS</button>
@@ -427,7 +456,7 @@ export function App() {
             <span><strong style={{ color: '#f59e0b' }}>●</strong> MEETING PIN</span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: voiceActive ? '1fr 1fr auto' : '1fr 1fr', gap: 8 }}>
             <button onClick={() => toggleVoice('team')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'team' ? 'var(--teal)' : 'var(--bg-elevated)', color: voiceActive === 'team' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               {voiceActive === 'team' ? <Mic size={14} /> : <MicOff size={14} />}
               {voiceActive === 'team' ? 'TEAM LIVE' : 'TEAM VOICE'}
@@ -436,6 +465,20 @@ export function App() {
               <Radio size={14} />
               {voiceActive === 'proximity' ? 'RADIO LIVE' : 'HUNTER RADIO'}
             </button>
+            {voiceActive && (
+              <button
+                title={micMuted ? 'Unmute Mic' : 'Mute Mic'}
+                onClick={async () => {
+                  const next = !micMuted;
+                  setMicMutedState(next);
+                  await setMicMuted(next);
+                }}
+                className="ctos-btn"
+                style={{ ...btnStyle, padding: '10px 12px', background: micMuted ? 'var(--red)' : 'var(--bg-elevated)', color: '#fff', border: '1px solid var(--border-subtle)' }}
+              >
+                {micMuted ? <MicOff size={14} /> : <Mic size={14} />}
+              </button>
+            )}
           </div>
         </div>
       )}
