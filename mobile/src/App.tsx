@@ -72,6 +72,7 @@ export function App() {
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [activeMatch, setActiveMatch] = useState<MatchSummary | null>(null);
   const [gps, setGps] = useState<{ lat: number; lng: number; accuracyM: number } | null>(null);
+  const [gpsError, setGpsError] = useState<string>('');
   const [atMeeting, setAtMeeting] = useState<boolean | null>(null);
   const [distanceM, setDistanceM] = useState<number | null>(null);
   const [items] = useState<MapRewardItem[]>([]);
@@ -235,6 +236,54 @@ export function App() {
     };
   }, [token, user]);
 
+  // Auto-connect GPS as soon as the player is signed in and consent is accepted
+  useEffect(() => {
+    if (!token || !user || !consentAccepted) return;
+    let cancelled = false;
+    setGpsError('');
+
+    startGpsWatch(
+      (fix) => {
+        if (cancelled) return;
+        setGps(fix);
+        setGpsError('');
+        if (lastGpsRef.current) {
+          const delta = haversineM(lastGpsRef.current.lat, lastGpsRef.current.lng, fix.lat, fix.lng);
+          if (delta >= 2 && delta <= 80) {
+            setTotalDistanceM((prev) => prev + delta);
+          }
+        }
+        lastGpsRef.current = { lat: fix.lat, lng: fix.lng };
+        if (activeMatch) {
+          socketRef.current?.emit('gps:update', { matchId: activeMatch.id, ...fix });
+          apiFetch<{ atMeetingPoint: boolean; distanceToMeetingM: number }>(`/matches/${activeMatch.id}/gps`, {
+            method: 'POST',
+            body: JSON.stringify(fix)
+          })
+            .then((r) => {
+              if (!cancelled) {
+                setAtMeeting(r.atMeetingPoint);
+                setDistanceM(r.distanceToMeetingM);
+              }
+            })
+            .catch(() => {});
+        }
+      },
+      (msg) => {
+        if (!cancelled) setGpsError(msg);
+      }
+    ).then((id) => {
+      if (cancelled) stopGpsWatch(id);
+      else watchIdRef.current = id;
+    });
+
+    return () => {
+      cancelled = true;
+      stopGpsWatch(watchIdRef.current);
+      watchIdRef.current = '';
+    };
+  }, [token, user, consentAccepted, activeMatch?.id]);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -280,32 +329,6 @@ export function App() {
       setSessionStartMs(Date.now());
       lastGpsRef.current = null;
       socketRef.current?.emit('match:join_room', m.id);
-
-      watchIdRef.current = await startGpsWatch(
-        async (fix) => {
-          setGps(fix);
-          if (lastGpsRef.current) {
-            const delta = haversineM(lastGpsRef.current.lat, lastGpsRef.current.lng, fix.lat, fix.lng);
-            // Ignore GPS jitter (<2m) and impossible jumps (>80m/tick)
-            if (delta >= 2 && delta <= 80) {
-              setTotalDistanceM((prev) => prev + delta);
-            }
-          }
-          lastGpsRef.current = { lat: fix.lat, lng: fix.lng };
-          socketRef.current?.emit('gps:update', { matchId: m.id, ...fix });
-          try {
-            const r = await apiFetch<{ atMeetingPoint: boolean; distanceToMeetingM: number }>(`/matches/${m.id}/gps`, {
-              method: 'POST',
-              body: JSON.stringify(fix)
-            });
-            setAtMeeting(r.atMeetingPoint);
-            setDistanceM(r.distanceToMeetingM);
-          } catch {
-            // ignore transient network errors during watch
-          }
-        },
-        (msg) => setError(msg)
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to join match');
     }
@@ -522,10 +545,12 @@ export function App() {
       )}
       <header className="ctos-panel" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Shield size={18} color="var(--lime)" />
+          <Shield size={18} color={isHunterTheme ? '#FF1E3C' : 'var(--lime)'} />
           <div>
             <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: 1.2, lineHeight: 1 }}>MAN HUNTER</div>
-            <div className="mono" style={{ fontSize: 9, color: 'var(--cyan)', marginTop: 2 }}>{user.username.toUpperCase()}</div>
+            <div className="mono" style={{ fontSize: 9, color: gps ? 'var(--teal)' : gpsError ? 'var(--red)' : 'var(--amber)', marginTop: 2 }}>
+              {gps ? `GPS ±${Math.round(gps.accuracyM)}m` : gpsError ? 'GPS BLOCKED' : 'GPS CONNECTING...'}
+            </div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 5 }}>
@@ -548,6 +573,11 @@ export function App() {
         </div>
       </header>
 
+      {gpsError && (
+        <div className="mono" style={{ background: 'rgba(255,176,32,0.14)', borderLeft: '3px solid var(--amber)', padding: '8px 10px', fontSize: 11, color: '#fde68a' }}>
+          GPS ERROR: {gpsError} — Allow location permission in your browser/device settings.
+        </div>
+      )}
       {error && <div className="mono" style={{ background: 'rgba(255,51,75,0.14)', borderLeft: '3px solid var(--red)', padding: 10, fontSize: 12, color: '#ff9aa6' }}>{error}</div>}
       {alertMsg && <div className="mono" style={{ background: 'rgba(255,51,75,0.2)', border: '1px solid var(--red)', padding: 10, fontWeight: 700, fontSize: 12 }}>{alertMsg}</div>}
 
@@ -698,15 +728,17 @@ export function App() {
             <span><strong style={{ color: '#FF334B' }}>◎</strong> RADAR</span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: voiceActive ? '1fr 1fr auto' : '1fr 1fr', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isHunterTheme ? (voiceActive ? '1fr 1fr auto' : '1fr 1fr') : (voiceActive ? '1fr auto' : '1fr'), gap: 8 }}>
             <button onClick={() => toggleVoice('team')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'team' ? 'var(--teal)' : 'var(--bg-elevated)', color: voiceActive === 'team' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               {voiceActive === 'team' ? <Mic size={14} /> : <MicOff size={14} />}
               {voiceActive === 'team' ? 'TEAM LIVE' : 'TEAM VOICE'}
             </button>
-            <button onClick={() => toggleVoice('proximity')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'proximity' ? 'var(--amber)' : 'var(--bg-elevated)', color: voiceActive === 'proximity' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <Radio size={14} />
-              {voiceActive === 'proximity' ? 'RADIO LIVE' : 'HUNTER RADIO'}
-            </button>
+            {isHunterTheme && (
+              <button onClick={() => toggleVoice('proximity')} className="ctos-btn" style={{ ...btnStyle, background: voiceActive === 'proximity' ? 'var(--amber)' : 'var(--bg-elevated)', color: voiceActive === 'proximity' ? '#070a0d' : 'var(--text-main)', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <Radio size={14} />
+                {voiceActive === 'proximity' ? 'RADIO LIVE' : 'HUNTER RADIO'}
+              </button>
+            )}
             {voiceActive && (
               <button
                 title={micMuted ? 'Unmute Mic' : 'Mute Mic'}
