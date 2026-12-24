@@ -4,11 +4,18 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 
 export interface MapRewardItem {
   id: string;
-  item_kind: 'health' | 'ability';
+  item_kind: 'health' | 'ability' | 'ghost';
   ability_type?: string | null;
   lat: number;
   lng: number;
   active: boolean;
+}
+
+export interface RadarBlip {
+  userId: string;
+  username?: string;
+  lat: number;
+  lng: number;
 }
 
 interface LiveMapProps {
@@ -21,6 +28,7 @@ interface LiveMapProps {
   radiusM?: number | null;
   tileStyle?: string | null;
   items?: MapRewardItem[];
+  radarSurvivors?: RadarBlip[];
 }
 
 function createCircleGeoJSON(lat: number, lng: number, radiusM: number, points = 64): GeoJSON.FeatureCollection {
@@ -60,13 +68,15 @@ export function LiveMap({
   meetingLng,
   radiusM,
   tileStyle,
-  items = []
+  items = [],
+  radarSurvivors = []
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const playerMarkerRef = useRef<maplibregl.Marker | null>(null);
   const meetingMarkerRef = useRef<maplibregl.Marker | null>(null);
   const itemMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const radarMarkersRef = useRef<maplibregl.Marker[]>([]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -142,6 +152,13 @@ export function LiveMap({
           el.style.color = '#101619';
           el.style.border = '2px solid #fff';
           el.textContent = '+';
+        } else if (it.item_kind === 'ghost' || it.ability_type === 'ghost') {
+          el.style.background = '#C084FC';
+          el.style.color = '#101619';
+          el.style.border = '2px solid #fff';
+          el.style.boxShadow = '0 0 14px #C084FC';
+          el.textContent = '👻';
+          el.title = 'Ghost Reward (5m Invisible to Hunter Radar)';
         } else {
           el.style.background = '#D5FF39';
           el.style.color = '#101619';
@@ -153,6 +170,31 @@ export function LiveMap({
           .addTo(mapRef.current!);
       });
   }, [items]);
+
+  // Render Hunter radar blips (only visible survivors — ghosted players are filtered out server-side)
+  useEffect(() => {
+    if (!mapRef.current) return;
+    radarMarkersRef.current.forEach((m) => m.remove());
+    radarMarkersRef.current = radarSurvivors.map((s) => {
+      const el = document.createElement('div');
+      el.style.width = '24px';
+      el.style.height = '24px';
+      el.style.borderRadius = '50%';
+      el.style.display = 'grid';
+      el.style.placeItems = 'center';
+      el.style.background = 'rgba(255, 51, 75, 0.25)';
+      el.style.border = '2px solid #FF334B';
+      el.style.color = '#FF334B';
+      el.style.fontSize = '12px';
+      el.style.fontWeight = '800';
+      el.style.boxShadow = '0 0 14px rgba(255, 51, 75, 0.85)';
+      el.textContent = '◎';
+      el.title = s.username ? `Survivor: ${s.username}` : 'Survivor Ping';
+      return new maplibregl.Marker({ element: el })
+        .setLngLat([s.lng, s.lat])
+        .addTo(mapRef.current!);
+    });
+  }, [radarSurvivors]);
 
   return <div ref={containerRef} style={{ width: '100%', height: 340, borderRadius: 12, overflow: 'hidden', border: '1px solid #1f2f38', filter: 'invert(92%) hue-rotate(180deg) contrast(1.12) saturate(0.8)' }} />;
 }

@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   Crosshair,
+  Ghost,
   HeartPulse,
   Layers,
   Lock,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api';
 
-export type RewardKind = 'health' | 'shield' | 'speed' | 'radar';
+export type RewardKind = 'health' | 'shield' | 'speed' | 'radar' | 'ghost';
 
 export interface RewardPin {
   lng: number;
@@ -49,7 +50,8 @@ const REWARD_META: Record<RewardKind, { label: string; color: string; symbol: st
   health: { label: 'Health', color: '#36BFA1', symbol: '+' },
   shield: { label: 'Shield', color: '#00E5FF', symbol: '🛡' },
   speed: { label: 'Speed', color: '#D5FF39', symbol: '⚡' },
-  radar: { label: 'Radar', color: '#FFB020', symbol: '◎' }
+  radar: { label: 'Radar', color: '#FFB020', symbol: '◎' },
+  ghost: { label: 'Ghost (5m Invisible)', color: '#C084FC', symbol: '👻' }
 };
 
 const MAP_STYLES: Record<string, { label: string; style: maplibregl.StyleSpecification }> = {
@@ -552,6 +554,7 @@ export function MapConfigurator({ savedMaps = [], onMapSaved }: MapConfiguratorP
           <ToolBtn active={tool === 'shield'} title="Shield Drop" onClick={() => setTool('shield')} icon={<Shield size={15} color="#00E5FF" />} label="SHD" />
           <ToolBtn active={tool === 'speed'} title="Speed Boost" onClick={() => setTool('speed')} icon={<Zap size={15} color="#D5FF39" />} label="SPD" />
           <ToolBtn active={tool === 'radar'} title="Radar Ping" onClick={() => setTool('radar')} icon={<Radar size={15} color="#FFB020" />} label="RDR" />
+          <ToolBtn active={tool === 'ghost'} title="Ghost (5m Invisible)" onClick={() => setTool('ghost')} icon={<Ghost size={15} color="#C084FC" />} label="GHOST" />
         </div>
 
         {/* Top-Center Map Style Switcher */}

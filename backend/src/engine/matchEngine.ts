@@ -46,6 +46,7 @@ export interface LivePlayerState {
   abilitiesUsed: number;
   shieldUntil: number;
   speedBoostUntil: number;
+  ghostUntil: number;
   captureProgress: Record<string, number>; // survivorId -> accumulated seconds
 }
 
@@ -228,6 +229,7 @@ class MatchEngine {
           abilitiesUsed: 0,
           shieldUntil: 0,
           speedBoostUntil: 0,
+          ghostUntil: 0,
           captureProgress: {}
         });
       }
@@ -299,6 +301,21 @@ class MatchEngine {
     }
   }
 
+  /** Grants 5-minute (300s) invisibility from the Hunter's radar */
+  activateGhost(matchId: string, userId: string, durationSec = 300) {
+    const match = this.activeMatches.get(matchId);
+    if (!match) return;
+    const player = match.players.get(userId);
+    if (!player || player.status !== 'alive' || player.role !== 'survivor') return;
+
+    player.ghostUntil = Date.now() + durationSec * 1000;
+    player.abilitiesUsed += 1;
+    this.io?.to(`user:${userId}`).emit('player:ghost_activated', {
+      ghostUntil: player.ghostUntil,
+      durationSec
+    });
+  }
+
   private async tickMatch(matchId: string) {
     const match = this.activeMatches.get(matchId);
     if (!match) return;
@@ -328,12 +345,19 @@ class MatchEngine {
       });
     }
 
-    // 3. Hunter radar pulse
+    // 3. Hunter radar pulse (excludes players with active 5-min Ghost reward)
     if (now - match.lastRadarAt >= match.config.hunter_radar_interval_sec * 1000) {
       match.lastRadarAt = now;
       const survivorPings = Array.from(match.players.values())
-        .filter((p) => p.role === 'survivor' && p.status === 'alive' && p.lat != null && p.lng != null)
-        .map((p) => ({ userId: p.userId, lat: p.lat, lng: p.lng }));
+        .filter(
+          (p) =>
+            p.role === 'survivor' &&
+            p.status === 'alive' &&
+            p.lat != null &&
+            p.lng != null &&
+            now >= p.ghostUntil
+        )
+        .map((p) => ({ userId: p.userId, username: p.username, lat: p.lat, lng: p.lng }));
       this.io?.to(`user:${match.hunterUserId}`).emit('hunter:radar_ping', { survivors: survivorPings });
     }
 

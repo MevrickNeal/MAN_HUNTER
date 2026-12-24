@@ -5,7 +5,7 @@ import { apiFetch, getToken, setToken, uploadAvatar } from './api';
 import { startGpsWatch, stopGpsWatch } from './services/gps';
 import { joinVoiceChannel, leaveVoiceChannel, setMicMuted } from './services/voice';
 import { playSound, setSoundEnabled } from './services/sound';
-import { LiveMap, MapRewardItem } from './components/LiveMap';
+import { LiveMap, MapRewardItem, RadarBlip } from './components/LiveMap';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'https://backend-nine-kappa-20.vercel.app';
 
@@ -75,6 +75,8 @@ export function App() {
   const [atMeeting, setAtMeeting] = useState<boolean | null>(null);
   const [distanceM, setDistanceM] = useState<number | null>(null);
   const [items] = useState<MapRewardItem[]>([]);
+  const [radarSurvivors, setRadarSurvivors] = useState<RadarBlip[]>([]);
+  const [ghostUntil, setGhostUntil] = useState<number>(0);
 
   const [alertMsg, setAlertMsg] = useState<string>('');
   const [tickData, setTickData] = useState<{ remainingSec: number; currentShrinkStage: number; players: any[] } | null>(null);
@@ -141,6 +143,14 @@ export function App() {
     s.on('match:ended', (data) => {
       playSound('matchEnd');
       setAlertMsg(`OP COMPLETE // WINNER: ${data.winnerTeam.toUpperCase()}`);
+    });
+    s.on('hunter:radar_ping', (data: { survivors: RadarBlip[] }) => {
+      setRadarSurvivors(data.survivors ?? []);
+    });
+    s.on('player:ghost_activated', (data: { ghostUntil: number }) => {
+      setGhostUntil(data.ghostUntil);
+      playSound('click');
+      setAlertMsg('👻 GHOST ACTIVE // INVISIBLE TO HUNTER RADAR FOR 5:00');
     });
     socketRef.current = s;
 
@@ -420,7 +430,14 @@ export function App() {
             meetingLng={activeMatch.meeting_point_lng}
             radiusM={activeMatch.radius_m ?? null}
             items={items}
+            radarSurvivors={radarSurvivors}
           />
+
+          {ghostUntil > Date.now() && (
+            <div className="mono" style={{ background: 'rgba(192,132,252,0.16)', border: '1px solid #C084FC', color: '#E9D5FF', padding: '8px 12px', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
+              👻 GHOST CLOAK ACTIVE — INVISIBLE TO HUNTER RADAR
+            </div>
+          )}
 
           {(() => {
             const elapsedHours = sessionStartMs ? Math.max((Date.now() - sessionStartMs) / 3600000, 1 / 3600) : 1 / 3600;
@@ -451,9 +468,10 @@ export function App() {
           })()}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)', padding: '0 4px' }} className="mono">
-            <span><strong style={{ color: '#36BFA1' }}>+</strong> HEALTH PICKUP</span>
-            <span><strong style={{ color: '#D5FF39' }}>★</strong> REWARD DROP</span>
-            <span><strong style={{ color: '#f59e0b' }}>●</strong> MEETING PIN</span>
+            <span><strong style={{ color: '#36BFA1' }}>+</strong> HP</span>
+            <span><strong style={{ color: '#D5FF39' }}>★</strong> DROP</span>
+            <span><strong style={{ color: '#C084FC' }}>👻</strong> GHOST (5m)</span>
+            <span><strong style={{ color: '#FF334B' }}>◎</strong> RADAR</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: voiceActive ? '1fr 1fr auto' : '1fr 1fr', gap: 8 }}>
