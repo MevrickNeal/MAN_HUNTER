@@ -8,6 +8,22 @@ import { LiveMap, MapRewardItem } from './components/LiveMap';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'https://backend-nine-kappa-20.vercel.app';
 
+function haversineM(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getOperativeTitle(avgKmh: number, totalMeters: number): { label: string; color: string } {
+  if (avgKmh >= 6.5) return { label: 'RUNNER', color: '#D5FF39' };
+  if (totalMeters >= 600 && avgKmh >= 3.2) return { label: 'BOLD', color: '#FF334B' };
+  if (avgKmh < 2.0 && totalMeters >= 50) return { label: 'STEALTHY', color: '#00E5FF' };
+  if (totalMeters < 50) return { label: 'GHOST', color: '#36BFA1' };
+  return { label: 'SCOUT', color: '#FFB020' };
+}
+
 interface MatchSummary {
   id: string;
   code: string;
@@ -65,6 +81,9 @@ export function App() {
 
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [history, setHistory] = useState<any[]>([]);
+  const [totalDistanceM, setTotalDistanceM] = useState<number>(0);
+  const [sessionStartMs, setSessionStartMs] = useState<number | null>(null);
+  const lastGpsRef = useRef<{ lat: number; lng: number } | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const watchIdRef = useRef<string>('');
@@ -155,11 +174,22 @@ export function App() {
     try {
       await apiFetch(`/matches/${m.id}/join`, { method: 'POST' });
       setActiveMatch(m);
+      setTotalDistanceM(0);
+      setSessionStartMs(Date.now());
+      lastGpsRef.current = null;
       socketRef.current?.emit('match:join_room', m.id);
 
       watchIdRef.current = await startGpsWatch(
         async (fix) => {
           setGps(fix);
+          if (lastGpsRef.current) {
+            const delta = haversineM(lastGpsRef.current.lat, lastGpsRef.current.lng, fix.lat, fix.lng);
+            // Ignore GPS jitter (<2m) and impossible jumps (>80m/tick)
+            if (delta >= 2 && delta <= 80) {
+              setTotalDistanceM((prev) => prev + delta);
+            }
+          }
+          lastGpsRef.current = { lat: fix.lat, lng: fix.lng };
           socketRef.current?.emit('gps:update', { matchId: m.id, ...fix });
           try {
             const r = await apiFetch<{ atMeetingPoint: boolean; distanceToMeetingM: number }>(`/matches/${m.id}/gps`, {
@@ -362,6 +392,34 @@ export function App() {
             radiusM={activeMatch.radius_m ?? null}
             items={items}
           />
+
+          {(() => {
+            const elapsedHours = sessionStartMs ? Math.max((Date.now() - sessionStartMs) / 3600000, 1 / 3600) : 1 / 3600;
+            const avgKmh = totalDistanceM / 1000 / elapsedHours;
+            const steps = Math.round(totalDistanceM / 0.76);
+            const areaSqM = Math.round(Math.PI * (activeMatch.radius_m ?? 500) ** 2);
+            const title = getOperativeTitle(avgKmh, totalDistanceM);
+            return (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                <div className="ctos-panel" style={{ padding: '8px 6px', textAlign: 'center' }}>
+                  <div className="mono" style={{ fontSize: 8, color: 'var(--text-muted)' }}>AREA</div>
+                  <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: 'var(--cyan)' }}>{Math.round(areaSqM / 1000)}k m²</div>
+                </div>
+                <div className="ctos-panel" style={{ padding: '8px 6px', textAlign: 'center' }}>
+                  <div className="mono" style={{ fontSize: 8, color: 'var(--text-muted)' }}>STEPS</div>
+                  <div className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--lime)' }}>{steps}</div>
+                </div>
+                <div className="ctos-panel" style={{ padding: '8px 6px', textAlign: 'center' }}>
+                  <div className="mono" style={{ fontSize: 8, color: 'var(--text-muted)' }}>AVG SPD</div>
+                  <div className="mono" style={{ fontSize: 11, fontWeight: 700 }}>{avgKmh.toFixed(1)} km/h</div>
+                </div>
+                <div className="ctos-panel" style={{ padding: '8px 6px', textAlign: 'center', borderColor: title.color }}>
+                  <div className="mono" style={{ fontSize: 8, color: 'var(--text-muted)' }}>TITLE</div>
+                  <div className="mono" style={{ fontSize: 10, fontWeight: 700, color: title.color }}>{title.label}</div>
+                </div>
+              </div>
+            );
+          })()}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-muted)', padding: '0 4px' }} className="mono">
             <span><strong style={{ color: '#36BFA1' }}>+</strong> HEALTH PICKUP</span>

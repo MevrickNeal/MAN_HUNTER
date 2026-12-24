@@ -84,7 +84,7 @@ export function App() {
   const [clock, setClock] = useState(new Date().toLocaleTimeString('en-GB', { hour12: false }));
 
   const playerAppUrl =
-    import.meta.env.VITE_PLAYER_APP_URL || 'https://dist-o71j0ol45-lians-projects-796940db.vercel.app';
+    import.meta.env.VITE_PLAYER_APP_URL || 'https://man-hunter-player.vercel.app';
 
   useEffect(() => {
     const t = setInterval(() => setClock(new Date().toLocaleTimeString('en-GB', { hour12: false })), 1000);
@@ -599,7 +599,7 @@ export function App() {
             </div>
           )}
 
-          {tab === 'map' && <MapConfigurator onMapSaved={loadDashboard} />}
+          {tab === 'map' && <MapConfigurator savedMaps={maps} onMapSaved={loadDashboard} />}
           {tab === 'rules' && <GameConfigPanel onConfigSaved={loadDashboard} />}
           {tab === 'players' && <PlayersAndLeaderboard />}
         </main>
